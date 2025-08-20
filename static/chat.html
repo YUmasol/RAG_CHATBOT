@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="lt">
+<head>
+  <meta charset="utf-8" />
+  <title>RAG Chat • Realtime Debug</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{
+      --bg:#0f172a; --panel:#111827; --accent:#22c55e; --warn:#f59e0b; --err:#ef4444; --muted:#94a3b8; --text:#e5e7eb;
+      --card:#1f2937; --chip:#0ea5e9;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; background:var(--bg); color:var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, Inter, Helvetica, Arial, sans-serif;
+      display:flex; flex-direction:column; min-height:100vh;
+    }
+    header{
+      background:linear-gradient(90deg,#0ea5e9, #22c55e);
+      padding:12px 16px; color:#0b1220; font-weight:700; letter-spacing:.3px;
+    }
+    .container{display:grid; grid-template-columns: 360px 1fr; gap:16px; padding:16px; flex:1;}
+    @media (max-width: 900px){ .container{grid-template-columns:1fr} }
+    .card{background:var(--card); border-radius:16px; box-shadow:0 10px 30px rgba(0,0,0,.25); overflow:hidden}
+    .section{padding:16px}
+    .statusbar{display:flex; align-items:center; gap:12px; padding:10px 12px; font-size:14px;}
+    .status-pill{height:10px;width:10px;border-radius:999px;background:var(--muted)}
+    .statusbar .time{margin-left:auto; color:var(--muted); font-variant-numeric: tabular-nums;}
+    .status-ok{background:var(--accent)} .status-warn{background:var(--warn)} .status-err{background:var(--err)} .status-busy{background:#3b82f6}
+    .side{display:flex; flex-direction:column; gap:16px}
+    .uploader label{display:block; margin-bottom:8px; color:var(--muted);}
+    input[type="file"]{width:100%; background:#0b1220; border:1px solid #233044; color:var(--text); padding:8px; border-radius:10px}
+    button{background:#0ea5e9; border:none; color:#001119; padding:10px 14px; border-radius:12px; font-weight:700; cursor:pointer}
+    button:disabled{opacity:.5; cursor:not-allowed}
+    .progress{height:8px; background:#0b1220; border-radius:999px; overflow:hidden; margin-top:8px}
+    .bar{height:100%; width:0%; background:linear-gradient(90deg,#22c55e,#0ea5e9)}
+    .chips{display:flex; flex-wrap:wrap; gap:6px}
+    .chip{background:#0b1220; color:#cbd5e1; padding:6px 10px; border-radius:999px; font-size:12px; border:1px solid #233044}
+    .muted{color:var(--muted)}
+    .chat{display:flex; flex-direction:column; height:100%}
+    .messages{flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:12px; background: radial-gradient(1200px 300px at 10% -10%, rgba(34,197,94,0.15), transparent), radial-gradient(1200px 300px at 80% -10%, rgba(14,165,233,0.15), transparent);}
+    .msg{padding:12px 14px; border-radius:16px; max-width:80%; line-height:1.5}
+    .me{align-self:flex-end; background:#0ea5e9; color:#001119}
+    .bot{align-self:flex-start; background:#0b1220; border:1px solid #233044}
+    .inputrow{display:flex; gap:8px; padding:12px; border-top:1px solid #1f2a3a; background:var(--panel)}
+    .inputrow input{flex:1; padding:10px 12px; border-radius:12px; border:1px solid #233044; background:#0b1220; color:var(--text)}
+    .citations{margin-top:8px; display:flex; flex-wrap:wrap; gap:6px}
+    .debug{font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:#0b1220; color:#9cc3ff; height:180px; overflow:auto; padding:10px; border-top:1px solid #1f2a3a}
+    .statgrid{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+    .stat{background:#0b1220; border:1px solid #233044; border-radius:12px; padding:10px}
+  </style>
+</head>
+<body>
+  <header>RAG + ChromaDB + FastAPI • Realtime Status & Debug</header>
+
+  <div class="statusbar card">
+    <div id="statusDot" class="status-pill"></div>
+    <div id="statusText">Paruošta</div>
+    <div class="time" id="statusTime"></div>
+  </div>
+
+  <div class="container">
+    <div class="side">
+      <div class="card section uploader">
+        <h3>📄 Dokumentų įkėlimas</h3>
+        <label>Leidžiami: PDF, DOCX, TXT, MD, CSV</label>
+        <input type="file" id="files" multiple />
+        <div class="progress"><div id="progressBar" class="bar"></div></div>
+        <div style="display:flex; gap:8px; margin-top:10px;">
+          <button id="btnUpload">Įkelti</button>
+          <button id="btnStats" style="background:#22c55e">Atnaujinti statistiką</button>
+        </div>
+        <div id="uploadResult" class="muted" style="margin-top:8px;"></div>
+      </div>
+
+      <div class="card section">
+        <h3>📊 Statistika</h3>
+        <div class="statgrid">
+          <div class="stat"><div class="muted">Kolekcija</div><div id="stColl">–</div></div>
+          <div class="stat"><div class="muted">Viso fragmentų</div><div id="stChunks">–</div></div>
+          <div class="stat"><div class="muted">Unikalių dokumentų</div><div id="stDocs">–</div></div>
+          <div class="stat"><div class="muted">Embedding modelis</div><div id="stModel">–</div></div>
+        </div>
+        <div class="muted" style="margin-top:8px" id="stPath"></div>
+      </div>
+
+      <div class="card section">
+        <h3>🩺 Sistemos būsena</h3>
+        <div id="health" class="muted">–</div>
+        <div class="chips" id="vers"></div>
+      </div>
+    </div>
+
+    <div class="card chat">
+      <div class="messages" id="messages">
+        <div class="msg bot">Sveiki! Įkelkite dokumentų ir paklauskite bet ko. Citatos bus rodomos formatu <code>[source#chunk]</code>.</div>
+      </div>
+      <div class="inputrow">
+        <input type="text" id="question" placeholder="Įveskite klausimą..." />
+        <button id="ask">Klausti</button>
+      </div>
+      <div class="debug" id="debug"></div>
+    </div>
+  </div>
+
+  <script>
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const statusTime = document.getElementById('statusTime');
+    const debug = document.getElementById('debug');
+
+    function now() {
+      const d = new Date();
+      return d.toLocaleTimeString();
+    }
+    function setStatus(text, level='ok'){
+      statusText.textContent = text;
+      statusTime.textContent = now();
+      statusDot.className = 'status-pill';
+      if(level==='ok') statusDot.classList.add('status-ok');
+      if(level==='busy') statusDot.classList.add('status-busy');
+      if(level==='warn') statusDot.classList.add('status-warn');
+      if(level==='err') statusDot.classList.add('status-err');
+    }
+    function logDebug(line){
+      const ts = now();
+      debug.textContent += `[${ts}] ${line}\n`;
+      debug.scrollTop = debug.scrollHeight;
+    }
+
+    async function fetchJSON(url, opts={}){
+      const r = await fetch(url, opts);
+      if(!r.ok){
+        const t = await r.text();
+        throw new Error(`HTTP ${r.status}: ${t}`);
+      }
+      return r.json();
+    }
+
+    async function loadHealth(){
+      try{
+        const res = await fetchJSON('/healthz');
+        document.getElementById('health').textContent = res.status;
+        const vers = document.getElementById('vers');
+        vers.innerHTML = '';
+        Object.entries(res.versions).forEach(([k,v])=>{
+          const el = document.createElement('div');
+          el.className = 'chip';
+          el.textContent = `${k}: ${v}`;
+          vers.appendChild(el);
+        });
+        setStatus('Sistemos būsena įkelta', 'ok');
+      }catch(e){
+        setStatus('Sveikata: klaida', 'err');
+        logDebug('healthz klaida: '+e.message);
+      }
+    }
+
+    async function loadStats(){
+      try{
+        const s = await fetchJSON('/stats');
+        document.getElementById('stColl').textContent = s.collection_name;
+        document.getElementById('stChunks').textContent = s.total_chunks;
+        document.getElementById('stDocs').textContent = s.unique_docs;
+        document.getElementById('stModel').textContent = s.embedding_model;
+        document.getElementById('stPath').textContent = s.chroma_dir;
+        setStatus('Statistika atnaujinta', 'ok');
+        logDebug('Statistika: chunks='+s.total_chunks+', docs='+s.unique_docs);
+      }catch(e){
+        setStatus('Statistikos klaida', 'err');
+        logDebug('stats klaida: '+e.message);
+      }
+    }
+
+    function addMessage(text, who='bot', citations=[]){
+      const wrap = document.createElement('div');
+      wrap.className = 'msg '+(who==='me'?'me':'bot');
+      wrap.innerHTML = text;
+      if(citations && citations.length && who==='bot'){
+        const c = document.createElement('div');
+        c.className = 'citations';
+        citations.forEach(ct=>{
+          const chip = document.createElement('div'); chip.className='chip';
+          chip.textContent = `${ct.tag} • ${ct.score}`;
+          chip.title = `${ct.source} (chunk ${ct.chunk_index})`;
+          c.appendChild(chip);
+        });
+        wrap.appendChild(c);
+      }
+      document.getElementById('messages').appendChild(wrap);
+      const m = document.getElementById('messages');
+      m.scrollTop = m.scrollHeight;
+    }
+
+    document.getElementById('btnStats').addEventListener('click', loadStats);
+    document.getElementById('ask').addEventListener('click', async ()=>{
+      const q = document.getElementById('question').value.trim();
+      if(!q) return;
+      addMessage(q, 'me');
+      document.getElementById('question').value='';
+      setStatus('Klausiama...', 'busy');
+      logDebug('Siunčiama /query ...');
+      try{
+        const res = await fetchJSON('/query', {
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({question:q})
+        });
+        addMessage(res.answer, 'bot', res.citations || []);
+        (res.debug || []).forEach(d=>logDebug(d));
+        setStatus('Atsakymas gautas', 'ok');
+      }catch(e){
+        addMessage('Klaida: '+e.message, 'bot');
+        setStatus('Klausimo klaida', 'err');
+        logDebug('query klaida: '+e.message);
+      }
+    });
+
+    // Įkėlimas su progresu (XHR, kad sektume bytes)
+    document.getElementById('btnUpload').addEventListener('click', ()=>{
+      const files = document.getElementById('files').files;
+      if(!files || !files.length){ setStatus('Nepasirinkti failai', 'warn'); return; }
+      const fd = new FormData();
+      for(const f of files) fd.append('files', f);
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST','/upload');
+      xhr.upload.onprogress = (e)=>{
+        if(e.lengthComputable){
+          const pct = (e.loaded / e.total) * 100;
+          document.getElementById('progressBar').style.width = pct.toFixed(1)+'%';
+        }
+      };
+      xhr.onreadystatechange = ()=>{
+        if(xhr.readyState===XMLHttpRequest.DONE){
+          if(xhr.status>=200 && xhr.status<300){
+            const res = JSON.parse(xhr.responseText);
+            const out = res.results.map(r=>`${r.filename}: ${r.message}`).join('<br>');
+            document.getElementById('uploadResult').innerHTML = out;
+            setStatus('Failai įkelti', 'ok');
+            logDebug('Upload baigtas. Atnaujinama statistika...');
+            loadStats();
+          }else{
+            setStatus('Įkėlimo klaida', 'err');
+            logDebug('upload klaida: '+xhr.responseText);
+          }
+          document.getElementById('progressBar').style.width = '0%';
+        }
+      };
+      setStatus('Įkeliama...', 'busy');
+      logDebug('Siunčiama /upload ...');
+      xhr.send(fd);
+    });
+
+    // Pradžioje
+    loadHealth();
+    loadStats();
+  </script>
+</body>
+</html>
